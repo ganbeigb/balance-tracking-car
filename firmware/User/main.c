@@ -36,7 +36,7 @@
 #define FF_GAIN          15.0f
 #define FF_OFFSET        250.0f   /* 克服静摩擦的最小占空比 */   /* 前馈：目标速度 × 10 = 基础占空比 */
 
-/* ===== 目标速度（mm/s），验收时改这个数 ===== */
+/* ===== 目标速度（mm/s）===== */
 #define TARGET_SPEED     200.0f
 
 volatile uint32_t g_ms_tick = 0;
@@ -73,7 +73,6 @@ int fputc(int ch, FILE *f)
 /* ================= 姿态 ================= */
 static float bias_gx = 0.0f, bias_gy = 0.0f;
 static float pitch = 0.0f, roll = 0.0f;
-static int16_t az_show = 0;
 
 static void gyro_calibrate(void)
 {
@@ -117,7 +116,42 @@ static void attitude_update(int16_t ax, int16_t ay, int16_t az,
     roll  = ALPHA * (roll  + gx_dps * dt) + (1.0f - ALPHA) * roll_acc;
     pitch = ALPHA * (pitch + gy_dps * dt) + (1.0f - ALPHA) * pitch_acc;
 
-    az_show = az;
+}
+
+
+/* ---------------- 按键：PA5，按下接 GND，上拉输入 ---------------- */
+static void key_init(void)
+{
+    GPIO_InitTypeDef g = {0};
+    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOA, ENABLE);
+    g.GPIO_Pin  = GPIO_Pin_5;
+    g.GPIO_Mode = GPIO_Mode_IN;
+    g.GPIO_PuPd = GPIO_PuPd_UP;
+    GPIO_Init(GPIOA, &g);
+}
+
+/* 每 20ms 调用一次；检测到一次"按下沿"返回 1（含 20ms 消抖） */
+static uint8_t key_scan(void)
+{
+    static uint8_t  last_raw = 1;
+    static uint8_t  stable   = 1;
+    static uint32_t t_stable = 0;
+    uint8_t raw = (uint8_t)GPIO_ReadInputDataBit(GPIOA, GPIO_Pin_5);
+
+    if (raw != last_raw)
+    {
+        last_raw = raw;
+        t_stable = g_ms_tick;
+    }
+    else if ((g_ms_tick - t_stable) >= 20)
+    {
+        if (stable != raw)
+        {
+            stable = raw;
+            if (stable == 0) return 1;      /* 只认按下沿 */
+        }
+    }
+    return 0;
 }
 
 /* ================= 电机 / 编码器 ================= */
@@ -218,7 +252,6 @@ typedef struct {
 static PID_t spid;
 static volatile float g_target = TARGET_SPEED;   /* 指令目标 */
 static float g_target_now = 0.0f;                  /* 斜坡后的目标 */
-static volatile float g_actual = 0.0f;
 
 static void pid_init(PID_t *p, float kp, float ki, float kd, float out_max)
 {
@@ -278,6 +311,8 @@ int main(void)
 
     OLED_Init();
     OLED_Clear();
+    key_init();
+
     OLED_ShowString(1, 1, "AHRS+PID ID:");
     OLED_ShowHexNum(1, 12, MPU6050_GetID(), 2);
     OLED_ShowString(2, 1, "CAL...");
@@ -330,12 +365,18 @@ int main(void)
             encoder_prev = encoder_now;
             t_spd = now;
 
+            /* 按键：0 → 100 → 200 → 300 → 0 循环 */
+            if (key_scan())
+            {
+                g_target += 100.0f;
+                if (g_target > 300.0f) g_target = 0.0f;
+            }
+
             /* 目标斜坡：每 20ms 最多变 4mm/s，避免突变冲击 */
             if      (g_target_now < g_target - 4.0f) g_target_now += 4.0f;
             else if (g_target_now > g_target + 4.0f) g_target_now -= 4.0f;
             else                                     g_target_now  = g_target;
 
-            g_actual = speed;
             pid_calc(&spid, g_target_now, speed, dts);
 
             motor_set(spid.out);
