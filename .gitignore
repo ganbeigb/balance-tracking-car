@@ -1,0 +1,23 @@
+﻿# Keil 编译产物
+Objects/
+Listings/
+*.o
+*.d
+*.crf
+*.axf
+*.hex
+*.dep
+*.lnp
+*.map
+*.lst
+*.bak
+*.build_log.htm
+*.htm
+*.uvguix.*
+EventRecorderStub.scvd
+*.log
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store
