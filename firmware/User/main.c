@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
  * 中间验收最终版：姿态 + 速度 PID 闭环
  *
  * 总线：PB10=SCL，PB11=SDA（OLED + MPU6050 共用）
@@ -80,14 +80,23 @@ static void gyro_calibrate(void)
     int32_t sx = 0, sy = 0;
     int16_t ax, ay, az, gx, gy, gz;
     int i;
+    int n = 0;                        /* 有效样本数 */
+
     for (i = 0; i < 400; i++)
     {
-        MPU6050_GetData(&ax, &ay, &az, &gx, &gy, &gz);
-        sx += gx; sy += gy;
+        if (MPU6050_GetData(&ax, &ay, &az, &gx, &gy, &gz) == 0)
+        {
+            sx += gx;
+            sy += gy;
+            n++;
+        }
         Delay_ms(2);
     }
-    bias_gx = (float)sx / 400.0f;
-    bias_gy = (float)sy / 400.0f;
+    if (n > 0)
+    {
+        bias_gx = (float)sx / (float)n;
+        bias_gy = (float)sy / (float)n;
+    }
 }
 
 static void attitude_update(int16_t ax, int16_t ay, int16_t az,
@@ -304,22 +313,26 @@ int main(void)
             dt = (float)(now - t_att) / 1000.0f;
             if (dt > 0.2f) dt = 0.2f;
             t_att = now;
-            MPU6050_GetData(&ax, &ay, &az, &gx, &gy, &gz);
-            attitude_update(ax, ay, az, gx, gy, dt);
+            if (MPU6050_GetData(&ax, &ay, &az, &gx, &gy, &gz) == 0)
+            {
+                attitude_update(ax, ay, az, gx, gy, dt);
+            }
         }
 
 #if ENABLE_MOTOR
         /* ---- 20ms 速度环 ---- */
         if (now - t_spd >= 20)
         {
-            float dts = (float)(now - t_spd) / 1000.0f;
+            float dts;
             int16_t dc;
             float speed;
+            uint32_t ts;
 
+            dc  = encoder_delta();            /* 先读计数（同时清零） */
+            ts  = g_ms_tick;                  /* 再取时间，窗口与计数对齐 */
+            dts = (float)(ts - t_spd) / 1000.0f;
             if (dts > 0.2f) dts = 0.2f;
-            t_spd = now;
-
-            dc = encoder_delta();
+            t_spd = ts;
             speed = (float)dc * MM_PER_COUNT / dts;   /* mm/s */
 
             printf("dc=%d spd=%.1f\r\n", dc, (double)speed);   /* 调试：编码器增量 */
@@ -340,7 +353,10 @@ int main(void)
                     if (fabsf(spid.target) > 30.0f &&
                         fabsf(spid.target - spid.actual) < 15.0f)
                     {
-                        float out_no_off = spid.out -
+                        /* 只学前馈该给多少：把 P、I 贡献从总输出扣掉 */
+                        float err_l    = spid.target - spid.actual;
+                        float pid_part = spid.kp * err_l + spid.ki * spid.integ;
+                        float out_no_off = spid.out - pid_part -
                             ((spid.target > 0.5f) ? FF_OFFSET :
                              ((spid.target < -0.5f) ? -FF_OFFSET : 0.0f));
                         float ratio = out_no_off / spid.target;
@@ -360,6 +376,7 @@ int main(void)
         {
             t_disp = now;
 
+#if ENABLE_MOTOR
             /* 第1行：Kp / Ki */
             OLED_ShowString(1, 1, "K");
             OLED_ShowNum(1, 2, (uint32_t)(spid.kp), 1);
@@ -369,6 +386,9 @@ int main(void)
             OLED_ShowNum(1, 8, (uint32_t)(spid.ki), 1);
             OLED_ShowString(1, 9, ".");
             OLED_ShowNum(1, 10, (uint32_t)((int)(spid.ki * 100.0f) % 100), 2);
+#else
+            OLED_ShowString(1, 1, "MOTOR OFF");
+#endif
 
             /* 第2行：P / R（符号 + 3 位） */
             OLED_ShowString(2, 1, "P");
@@ -376,6 +396,7 @@ int main(void)
             OLED_ShowString(2, 7, "R");
             OLED_ShowSignedNum(2, 8, (int32_t)roll, 3);
 
+#if ENABLE_MOTOR
             /* 第3行：T / A */
             OLED_ShowString(3, 1, "T");
             OLED_ShowSignedNum(3, 2, (int32_t)spid.target, 3);
@@ -391,6 +412,15 @@ int main(void)
             printf("%.1f,%.1f,%.1f,%.1f,%.1f\r\n",
                    (double)pitch, (double)roll,
                    (double)spid.target, (double)spid.actual, (double)spid.out);
+#else
+            OLED_ShowString(3, 1, "PITCH");
+            OLED_ShowSignedNum(3, 7, (int32_t)pitch, 3);
+            OLED_ShowString(4, 1, "ROLL");
+            OLED_ShowSignedNum(4, 6, (int32_t)roll, 3);
+
+            printf("%.1f,%.1f,0,0,0\r\n", (double)pitch, (double)roll);
+#endif
+
         }
 
         t_prev = now;

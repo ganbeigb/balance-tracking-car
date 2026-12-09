@@ -81,32 +81,52 @@ uint8_t MPU6050_GetID(void)
   * 参    数：GyroX GyroY GyroZ 陀螺仪X、Y、Z轴的数据，使用输出参数的形式返回，范围：-32768~32767
   * 返 回 值：无
   */
-void MPU6050_GetData(int16_t *AccX, int16_t *AccY, int16_t *AccZ, 
+/* 连续读取 len 个寄存器，一次事务完成（返回 0 = 通信正常） */
+uint8_t MPU6050_ReadRegs(uint8_t RegAddress, uint8_t *buf, uint8_t len)
+{
+	uint8_t i;
+	uint8_t err = 0;
+
+	MyI2C_Start();
+	MyI2C_SendByte(MPU6050_ADDRESS);
+	if (MyI2C_ReceiveAck() != 0) err = 1;
+
+	MyI2C_SendByte(RegAddress);
+	if (MyI2C_ReceiveAck() != 0) err = 1;
+
+	MyI2C_Start();
+	MyI2C_SendByte(MPU6050_ADDRESS | 0x01);
+	if (MyI2C_ReceiveAck() != 0) err = 1;
+
+	for (i = 0; i < len; i++)
+	{
+		buf[i] = MyI2C_ReceiveByte();
+		MyI2C_SendAck((i < len - 1) ? 0 : 1);
+	}
+	MyI2C_Stop();
+
+	return err;
+}
+
+/* 返回 0 = 读取成功；非 0 = 通信失败（输出参数置 0） */
+uint8_t MPU6050_GetData(int16_t *AccX, int16_t *AccY, int16_t *AccZ,
 						int16_t *GyroX, int16_t *GyroY, int16_t *GyroZ)
 {
-	uint8_t DataH, DataL;								//定义数据高8位和低8位的变量
-	
-	DataH = MPU6050_ReadReg(MPU6050_ACCEL_XOUT_H);		//读取加速度计X轴的高8位数据
-	DataL = MPU6050_ReadReg(MPU6050_ACCEL_XOUT_L);		//读取加速度计X轴的低8位数据
-	*AccX = (DataH << 8) | DataL;						//数据拼接，通过输出参数返回
-	
-	DataH = MPU6050_ReadReg(MPU6050_ACCEL_YOUT_H);		//读取加速度计Y轴的高8位数据
-	DataL = MPU6050_ReadReg(MPU6050_ACCEL_YOUT_L);		//读取加速度计Y轴的低8位数据
-	*AccY = (DataH << 8) | DataL;						//数据拼接，通过输出参数返回
-	
-	DataH = MPU6050_ReadReg(MPU6050_ACCEL_ZOUT_H);		//读取加速度计Z轴的高8位数据
-	DataL = MPU6050_ReadReg(MPU6050_ACCEL_ZOUT_L);		//读取加速度计Z轴的低8位数据
-	*AccZ = (DataH << 8) | DataL;						//数据拼接，通过输出参数返回
-	
-	DataH = MPU6050_ReadReg(MPU6050_GYRO_XOUT_H);		//读取陀螺仪X轴的高8位数据
-	DataL = MPU6050_ReadReg(MPU6050_GYRO_XOUT_L);		//读取陀螺仪X轴的低8位数据
-	*GyroX = (DataH << 8) | DataL;						//数据拼接，通过输出参数返回
-	
-	DataH = MPU6050_ReadReg(MPU6050_GYRO_YOUT_H);		//读取陀螺仪Y轴的高8位数据
-	DataL = MPU6050_ReadReg(MPU6050_GYRO_YOUT_L);		//读取陀螺仪Y轴的低8位数据
-	*GyroY = (DataH << 8) | DataL;						//数据拼接，通过输出参数返回
-	
-	DataH = MPU6050_ReadReg(MPU6050_GYRO_ZOUT_H);		//读取陀螺仪Z轴的高8位数据
-	DataL = MPU6050_ReadReg(MPU6050_GYRO_ZOUT_L);		//读取陀螺仪Z轴的低8位数据
-	*GyroZ = (DataH << 8) | DataL;						//数据拼接，通过输出参数返回
+	uint8_t b[14];
+
+	if (MPU6050_ReadRegs(MPU6050_ACCEL_XOUT_H, b, 14) != 0)
+	{
+		*AccX = 0; *AccY = 0; *AccZ = 0;
+		*GyroX = 0; *GyroY = 0; *GyroZ = 0;
+		return 1;
+	}
+
+	*AccX  = (int16_t)((b[0]  << 8) | b[1]);
+	*AccY  = (int16_t)((b[2]  << 8) | b[3]);
+	*AccZ  = (int16_t)((b[4]  << 8) | b[5]);
+	*GyroX = (int16_t)((b[8]  << 8) | b[9]);
+	*GyroY = (int16_t)((b[10] << 8) | b[11]);
+	*GyroZ = (int16_t)((b[12] << 8) | b[13]);
+
+	return 0;
 }
