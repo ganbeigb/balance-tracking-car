@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
  * 中间验收最终版：姿态 + 速度 PID 闭环
  *
  * 总线：PB10=SCL，PB11=SDA（OLED + MPU6050 共用）
@@ -225,7 +225,7 @@ typedef struct {
 static PID_t spid;
 static volatile float g_target = TARGET_SPEED;   /* 指令目标 */
 static float g_target_now = 0.0f;                  /* 斜坡后的目标 */
-static float g_ff_gain = 16.0f;                    /* 自学习的前馈系数 */
+static float g_ff_gain = 15.0f;   /* 初值按实测：200mm/s 约需 3050 占空比 */                    /* 自学习的前馈系数 */
 static volatile float g_actual = 0.0f;
 
 static void pid_init(PID_t *p, float kp, float ki, float kd, float out_max)
@@ -292,7 +292,7 @@ int main(void)
     pwm_init();
     dir_init();
     encoder_init();
-    pid_init(&spid, 6.0f, 2.00f, 0.0f, 6000.0f);
+    pid_init(&spid, 6.0f, 3.00f, 0.0f, 6000.0f);
     motor_set(0.0f);
 #endif
 
@@ -351,7 +351,7 @@ int main(void)
                 {
                     t_learn = g_ms_tick;
                     if (fabsf(spid.target) > 30.0f &&
-                        fabsf(spid.target - spid.actual) < 15.0f)
+                        fabsf(spid.target - spid.actual) < 30.0f)
                     {
                         /* 只学前馈该给多少：把 P、I 贡献从总输出扣掉 */
                         float err_l    = spid.target - spid.actual;
@@ -362,7 +362,7 @@ int main(void)
                         float ratio = out_no_off / spid.target;
                         if (ratio > 3.0f && ratio < 40.0f)
                         {
-                            g_ff_gain = 0.97f * g_ff_gain + 0.03f * ratio;
+                            g_ff_gain = 0.92f * g_ff_gain + 0.08f * ratio;
                         }
                     }
                 }
