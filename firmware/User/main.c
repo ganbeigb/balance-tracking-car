@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
  * 中间验收最终版：姿态 + 速度 PID 闭环
  *
  * 总线：PB10=SCL，PB11=SDA（OLED + MPU6050 共用）
@@ -33,10 +33,11 @@
 
 /* ===== PWM ===== */
 #define PWM_MAX          8399
-#define FF_GAIN          8.0f    /* 前馈：目标速度 × 10 = 基础占空比 */
+#define FF_GAIN          16.0f
+#define FF_OFFSET        250.0f   /* 克服静摩擦的最小占空比 */   /* 前馈：目标速度 × 10 = 基础占空比 */
 
 /* ===== 目标速度（mm/s），验收时改这个数 ===== */
-#define TARGET_SPEED     300.0f
+#define TARGET_SPEED     200.0f
 
 volatile uint32_t g_ms_tick = 0;
 void SysTick_Handler(void) { g_ms_tick++; }
@@ -213,7 +214,9 @@ typedef struct {
 } PID_t;
 
 static PID_t spid;
-static volatile float g_target = TARGET_SPEED;
+static volatile float g_target = TARGET_SPEED;   /* 指令目标 */
+static float g_target_now = 0.0f;                  /* 斜坡后的目标 */
+static float g_ff_gain = 16.0f;                    /* 自学习的前馈系数 */
 static volatile float g_actual = 0.0f;
 
 static void pid_init(PID_t *p, float kp, float ki, float kd, float out_max)
@@ -239,7 +242,8 @@ static float pid_calc(PID_t *p, float target, float actual, float dt)
     p->out = p->kp * err
            + p->ki * p->integ
            + p->kd * (err - p->err_last) / dt
-           + FF_GAIN * target;          /* 前馈：开机直接到位，PID 只微调 */
+           + g_ff_gain * target
+           + ((target > 0.5f) ? FF_OFFSET : ((target < -0.5f) ? -FF_OFFSET : 0.0f));
 
     p->err_last = err;
 
@@ -279,7 +283,7 @@ int main(void)
     pwm_init();
     dir_init();
     encoder_init();
-    pid_init(&spid, 6.0f, 0.35f, 0.0f, 6000.0f);
+    pid_init(&spid, 6.0f, 2.00f, 0.0f, 6000.0f);
     motor_set(0.0f);
 #endif
 
@@ -319,8 +323,34 @@ int main(void)
             speed = (float)dc * MM_PER_COUNT / dts;   /* mm/s */
 
             printf("dc=%d spd=%.1f\r\n", dc, (double)speed);   /* 调试：编码器增量 */
+            /* 目标斜坡：每 20ms 最多变 4mm/s，避免突变冲击 */
+            if      (g_target_now < g_target - 4.0f) g_target_now += 4.0f;
+            else if (g_target_now > g_target + 4.0f) g_target_now -= 4.0f;
+            else                                     g_target_now  = g_target;
+
             g_actual = speed;
-            pid_calc(&spid, g_target, speed, dts);
+            pid_calc(&spid, g_target_now, speed, dts);
+
+            /* ---- 前馈自学习：稳定且接近目标时，用 out/target 修正系数 ---- */
+            {
+                static uint32_t t_learn = 0;
+                if (g_ms_tick - t_learn >= 500)
+                {
+                    t_learn = g_ms_tick;
+                    if (fabsf(spid.target) > 30.0f &&
+                        fabsf(spid.target - spid.actual) < 15.0f)
+                    {
+                        float out_no_off = spid.out -
+                            ((spid.target > 0.5f) ? FF_OFFSET :
+                             ((spid.target < -0.5f) ? -FF_OFFSET : 0.0f));
+                        float ratio = out_no_off / spid.target;
+                        if (ratio > 3.0f && ratio < 40.0f)
+                        {
+                            g_ff_gain = 0.97f * g_ff_gain + 0.03f * ratio;
+                        }
+                    }
+                }
+            }
             motor_set(spid.out);
         }
 #endif
