@@ -17,6 +17,12 @@
 #include "MPU6050.h"
 #include "MyDelay.h"
 
+/* ===== 按键引脚（改成你实际接的脚） ===== */
+/* PB4 = J2 第 12 脚；也可改 PB5(J2-11) / PC13(J2-27) */
+#define KEY_PORT     GPIOB
+#define KEY_CLK      RCC_AHB1Periph_GPIOB
+#define KEY_PIN      GPIO_Pin_4
+
 /* ===== 演示开关 ===== */
 #define ENABLE_MOTOR   1        /* 没接电机改成 0 */
 
@@ -123,11 +129,11 @@ static void attitude_update(int16_t ax, int16_t ay, int16_t az,
 static void key_init(void)
 {
     GPIO_InitTypeDef g = {0};
-    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOA, ENABLE);
-    g.GPIO_Pin  = GPIO_Pin_5;
+    RCC_AHB1PeriphClockCmd(KEY_CLK, ENABLE);
+    g.GPIO_Pin  = KEY_PIN;
     g.GPIO_Mode = GPIO_Mode_IN;
     g.GPIO_PuPd = GPIO_PuPd_UP;
-    GPIO_Init(GPIOA, &g);
+    GPIO_Init(KEY_PORT, &g);
 }
 
 /* 每 20ms 调用一次；检测到一次"按下沿"返回 1（含 20ms 消抖） */
@@ -136,7 +142,7 @@ static uint8_t key_scan(void)
     static uint8_t  last_raw = 1;
     static uint8_t  stable   = 1;
     static uint32_t t_stable = 0;
-    uint8_t raw = (uint8_t)GPIO_ReadInputDataBit(GPIOA, GPIO_Pin_5);
+    uint8_t raw = (uint8_t)GPIO_ReadInputDataBit(KEY_PORT, KEY_PIN);
 
     if (raw != last_raw)
     {
