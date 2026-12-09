@@ -33,7 +33,7 @@
 
 /* ===== PWM ===== */
 #define PWM_MAX          8399
-#define FF_GAIN          5.0f    /* 前馈：目标速度 × 10 = 基础占空比 */
+#define FF_GAIN          8.0f    /* 前馈：目标速度 × 10 = 基础占空比 */
 
 /* ===== 目标速度（mm/s），验收时改这个数 ===== */
 #define TARGET_SPEED     300.0f
@@ -279,7 +279,7 @@ int main(void)
     pwm_init();
     dir_init();
     encoder_init();
-    pid_init(&spid, 4.0f, 0.25f, 0.0f, 6000.0f);
+    pid_init(&spid, 6.0f, 0.35f, 0.0f, 6000.0f);
     motor_set(0.0f);
 #endif
 
